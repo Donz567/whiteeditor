@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vertx Image Editor — White Background</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial; }
+    body { padding: 18px; max-width: 1100px; margin: 0 auto; color: #111; background: #fafafa; }
+    h1 { font-size: 20px; margin-bottom: 6px; }
+    .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+    .btn { background: #0366d6; color: white; border: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+    .btn.ghost { background: transparent; color: #0366d6; border: 1px solid #0366d6; }
+    .btn.small { padding: 6px 8px; font-size: 13px; }
+    .note { color: #444; font-size: 13px; margin-bottom: 10px; }
+    .muted { color: #666; font-size: 13px; }
+    .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    .slot { 
+      border: 1px solid #e6e6e6; 
+      border-radius: 8px; 
+      padding: 10px; 
+      background: #fff; 
+      display: flex; 
+      flex-direction: column; 
+      gap: 8px; 
+      transition: border-color 0.25s, background 0.25s;
+    }
+    .slot.dragover { border-color: #0366d6; background: #f0f7ff; }
+    .slotHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .slotLabel { font-weight: 600; }
+    .drop { border: 2px dashed #ddd; padding: 8px; border-radius: 6px; text-align: center; cursor: pointer; transition: border-color 0.2s; }
+    .drop:hover { border-color: #0366d6; }
+    canvas { max-width: 100%; height: auto; border: 1px solid #eee; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Slot-based Image Editor — white background & numeric prefixes</h1>
+  <p class="note">
+    Each slot has a numbered prefix (<code>1_</code>, <code>2_</code>, <code>3_</code>, …). 
+    Upload or drag one image per slot — it keeps its size but adds a white background. 
+    Download individually or all (ZIP). Filenames use the prefix (e.g. <code>1_image.png</code>).
+  </p>
+
+  <div class="toolbar">
+    <button id="addSlot" class="btn">Add Slot</button>
+    <button id="downloadAll" class="btn ghost">Download All (ZIP)</button>
+    <button id="clearAll" class="btn ghost">Clear / Reset</button>
+    <div style="margin-left:auto" class="muted">Slots: <span id="slotCount">0</span></div>
+  </div>
+
+  <div id="slots" class="slots"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script>
+    const slotsContainer = document.getElementById('slots');
+    const addSlotBtn = document.getElementById('addSlot');
+    const downloadAllBtn = document.getElementById('downloadAll');
+    const clearAllBtn = document.getElementById('clearAll');
+    const slotCountEl = document.getElementById('slotCount');
+
+    let slots = [];
+    let nextNumber = 1;
+
+    function updateSlotCount() {
+      slotCountEl.textContent = slots.length;
+    }
+
+    function createSlot(number) {
+      const id = Date.now() + Math.random();
+      const slot = { id, number, file: null, originalName: '', blob: null, canvas: null };
+      slots.push(slot);
+
+      const el = document.createElement('div');
+      el.className = 'slot';
+      el.dataset.slotId = id;
+      el.innerHTML = `
+        <div class="slotHeader">
+          <div class="slotLabel">Prefix: ${number}_</div>
+          <div>
+            <button class="btn small" data-action="download">Download</button>
+            <button class="btn small ghost" data-action="removeFile">Remove File</button>
+            <button class="btn small ghost" data-action="removeSlot">Remove Slot</button>
+          </div>
+        </div>
+        <label class="drop">Click or drop image here<input type="file" accept="image/*" style="display:none"></label>
+        <div class="muted">No file uploaded</div>
+      `;
+
+      const fileInput = el.querySelector('input[type=file]');
+      const dropArea = el.querySelector('.drop');
+      const status = el.querySelector('.muted');
+
+      const handleFile = (file) => {
+        if (!file.type.startsWith('image/')) return alert('Only images allowed');
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+            canvas.toBlob((blob) => {
+              slot.file = file;
+              slot.originalName = file.name;
+              slot.blob = blob;
+              slot.canvas = canvas;
+              dropArea.innerHTML = '';
+              dropArea.appendChild(canvas);
+              status.textContent = `Uploaded: ${file.name}`;
+            }, file.type || 'image/png', 0.92);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      };
+
+      dropArea.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', e => e.target.files[0] && handleFile(e.target.files[0]));
+
+      // ✅ Enable drag-drop on entire card
+      ['dragenter','dragover'].forEach(evt => {
+        el.addEventListener(evt, e => { e.preventDefault(); el.classList.add('dragover'); });
+      });
+      ['dragleave','drop'].forEach(evt => {
+        el.addEventListener(evt, e => { e.preventDefault(); el.classList.remove('dragover'); });
+      });
+      el.addEventListener('drop', e => {
+        const file = e.dataTransfer.files[0];
+        if (file) handleFile(file);
+      });
+
+      el.addEventListener('click', e => {
+        const act = e.target.dataset.action;
+        if (act === 'removeSlot') {
+          el.remove();
+          slots = slots.filter(s => s.id !== slot.id);
+          updateSlotCount();
+        } else if (act === 'removeFile') {
+          slot.file = slot.blob = slot.canvas = null;
+          slot.originalName = '';
+          dropArea.innerHTML = 'Click or drop image here<input type="file" accept="image/*" style="display:none">';
+          status.textContent = 'No file uploaded';
+        } else if (act === 'download') {
+          if (!slot.blob) return alert('No file to download');
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(slot.blob);
+          a.download = `${slot.number}_${slot.originalName}`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+        }
+      });
+
+      slotsContainer.appendChild(el);
+      updateSlotCount();
+    }
+
+    function resetToThreeSlots() {
+      slots = [];
+      slotsContainer.innerHTML = '';
+      nextNumber = 1;
+      for (let i = 0; i < 3; i++) createSlot(nextNumber++);
+    }
+
+    addSlotBtn.addEventListener('click', () => createSlot(nextNumber++));
+    downloadAllBtn.addEventListener('click', async () => {
+      const zip = new JSZip();
+      let added = 0;
+      for (const s of slots) {
+        if (s.blob) {
+          zip.file(`${s.number}_${s.originalName}`, s.blob);
+          added++;
+        }
+      }
+      if (!added) return alert('No uploaded images to download.');
+      const content = await zip.generateAsync({ type: 'blob' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(content);
+      a.download = 'images_slots.zip';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    clearAllBtn.addEventListener('click', () => {
+      if (confirm('Reset slots to 3 empty ones?')) resetToThreeSlots();
+    });
+
+    // Initialize
+    resetToThreeSlots();
+  </script>
+</body>
+</html>
